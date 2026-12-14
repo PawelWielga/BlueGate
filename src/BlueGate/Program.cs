@@ -73,7 +73,7 @@ internal sealed class ManagerWindow : Window
 
     public ManagerWindow()
     {
-        Title = "BlueGate 0.2.1";
+        Title = "BlueGate 0.2.2";
         Width = 820;
         Height = 620;
         MinWidth = 530;
@@ -89,7 +89,7 @@ internal sealed class ManagerWindow : Window
         Closed += (_, _) => tray.Dispose();
         Build();
         timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        timer.Tick += async (_, _) => { if (IsVisible && !busy && !editing) await Refresh(); };
+        timer.Tick += async (_, _) => { if (!busy && !editing && !trayMenu.Visible) await Refresh(); };
         timer.Start();
         Loaded += async (_, _) => await Refresh();
         // Also populate tray when starting minimized.
@@ -122,7 +122,7 @@ internal sealed class ManagerWindow : Window
         header.Children.Add(new TextBlock { Text = "BlueGate", FontSize = 29, FontWeight = FontWeights.SemiBold, Foreground = foreground });
         Top(header);
         Top(Label(T("Ręczne zarządzanie słuchawkami Bluetooth • Windows 11", "Manual Bluetooth audio control • Windows 11"), 14, muted));
-        Top(Label(T("Blokada pozostaje aktywna po zamknięciu programu. Połączenie przywraca profile; rozłączenie blokuje je ponownie.", "Blocking persists after exit. Connect restores profiles; disconnect blocks them again."), 12, muted));
+        Top(Label(T("BlueGate włącza lub blokuje audio, nie rozłącza Bluetooth. Blokada pozostaje po zamknięciu programu.", "BlueGate enables or blocks audio, not the Bluetooth connection. Blocks persist after exit."), 12, muted));
         Top(new Separator { Margin = new Thickness(0, 10, 0, 8) });
         var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         // Dock the status above a flexible list in a grid.
@@ -158,21 +158,38 @@ internal sealed class ManagerWindow : Window
             var panel = new StackPanel();
             panel.Children.Add(Label(Name(device), 19));
             if (Name(device) != device.Name) panel.Children.Add(Label(device.Name, 12, muted));
-            string state = device.HasRecovery
-                ? (device.Disabled > 0 ? T("Blokada aktywna", "Blocked") : T("Wymagane odzyskanie", "Recovery pending"))
-                : device.AudioActive ? T("Aktywny profil audio", "Audio endpoint active") : T("Profile dostępne • audio nieaktywne", "Profiles available • audio inactive");
+            string state = AudioState(device);
             panel.Children.Add(Label(state + $"  |  {device.Disabled}/{device.Profiles} " + T("wyłączonych profili", "disabled profiles"), 13,
-                device.HasRecovery ? (prefs.Dark ? Brushes.LightSkyBlue : Brushes.RoyalBlue) : muted));
+                device.HasRecovery ? (prefs.Dark ? Brushes.LightSkyBlue : Brushes.RoyalBlue) :
+                device.AudioActive ? (prefs.Dark ? Brushes.LightGreen : Brushes.DarkGreen) : muted));
             var buttons = new WrapPanel();
-            buttons.Children.Add(Button(T("Połącz", "Connect"), () => Operate(device, "connect"), device.Profiles > 0));
-            buttons.Children.Add(Button(T("Rozłącz i zablokuj", "Disconnect and block"), () => Operate(device, "block"), !device.HasRecovery && device.Profiles > 0));
-            buttons.Children.Add(Button(T("Przywróć / zezwól", "Restore / allow"), () => Operate(device, "restore"), device.HasRecovery));
+            buttons.Children.Add(Button(AudioAction(device), () => Operate(device, device.HasRecovery ? "restore" : "block"), CanChange(device)));
             buttons.Children.Add(Button(T("Zmień nazwę", "Rename"), () => { Rename(device); return Task.CompletedTask; }));
             panel.Children.Add(buttons);
             card.Child = panel;
             list.Children.Add(card);
         }
     }
+
+    private string AudioState(AudioDevice device)
+    {
+        if (device.HasRecovery)
+        {
+            if (device.Profiles == 0) return T("Urządzenie niewykryte • zapis odzyskiwania", "Device not detected • recovery saved");
+            if (device.Disabled == device.Profiles) return T("Audio zablokowane", "Audio blocked");
+            return T("Blokada niepełna • przywróć profile", "Incomplete block • restore profiles");
+        }
+        if (device.Disabled > 0) return T("Profile wyłączone poza BlueGate", "Profiles disabled outside BlueGate");
+        return device.AudioActive
+            ? T("Audio dostępne • aktywny profil", "Audio available • active endpoint")
+            : T("Audio dozwolone • brak aktywnego profilu", "Audio allowed • no active endpoint");
+    }
+
+    private string AudioAction(AudioDevice device) => device.HasRecovery
+        ? T("Włącz audio", "Enable audio") : T("Zablokuj audio", "Block audio");
+
+    private static bool CanChange(AudioDevice device) =>
+        device.HasRecovery || (device.Profiles > device.Disabled && device.Profiles > 0);
 
     private async Task Refresh()
     {
@@ -196,26 +213,11 @@ internal sealed class ManagerWindow : Window
                 if (operation == "block")
                 {
                     PnpBackend.Block(device.Id);
-                    return T("Profile zablokowane. Sprawdź rzeczywiste połączenie Bluetooth.", "Profiles blocked. Verify actual Bluetooth connection.");
+                    return T("Audio zablokowane. Połączenie Bluetooth może pozostać aktywne.", "Audio blocked. Bluetooth may remain connected.");
                 }
+                if (operation != "restore") throw new InvalidOperationException("Unsupported audio action.");
                 PnpBackend.Restore(device.Id);
-                if (operation == "restore") return T("Profile przywrócone.", "Profiles restored.");
-                // Drivers can take time to expose endpoints after re-enabling PnP nodes.
-                for (int attempt = 0; attempt < 10; attempt++)
-                {
-                    if (AudioControl.ActiveContainers().Contains(device.Id)) return T("Profil audio jest aktywny.", "Audio endpoint is active.");
-                    if (AudioControl.Request(device.Id, true) > 0)
-                    {
-                        for (int wait = 0; wait < 12; wait++)
-                        {
-                            Thread.Sleep(250);
-                            if (AudioControl.ActiveContainers().Contains(device.Id)) return T("Profil audio jest aktywny.", "Audio endpoint is active.");
-                        }
-                        return T("Wysłano żądanie połączenia, ale nie potwierdzono aktywnego audio. Sprawdź ustawienia Bluetooth.", "Connection requested, but active audio was not confirmed. Check Bluetooth settings.");
-                    }
-                    Thread.Sleep(350);
-                }
-                return T("Profile dostępne, lecz sterownik nie przyjął żądania. Połącz w ustawieniach Windows.", "Profiles available, but driver did not accept the request. Connect in Windows Settings.");
+                return T("Audio włączone. Jeśli słuchawki nie są połączone, użyj ustawień Bluetooth Windows.", "Audio enabled. If the headset is not connected, use Windows Bluetooth settings.");
             });
             status.Text = message;
         }
@@ -267,9 +269,8 @@ internal sealed class ManagerWindow : Window
         foreach (var device in devices)
         {
             var item = new Forms.ToolStripMenuItem(Name(device));
-            item.DropDownItems.Add(T("Połącz", "Connect"), null, async (_, _) => await Operate(device, "connect")).Enabled = !busy && device.Profiles > 0;
-            item.DropDownItems.Add(T("Rozłącz i zablokuj", "Disconnect and block"), null, async (_, _) => await Operate(device, "block")).Enabled = !busy && !device.HasRecovery && device.Profiles > 0;
-            item.DropDownItems.Add(T("Przywróć", "Restore"), null, async (_, _) => await Operate(device, "restore")).Enabled = !busy && device.HasRecovery;
+            item.DropDownItems.Add(AudioState(device)).Enabled = false;
+            item.DropDownItems.Add(AudioAction(device), null, async (_, _) => await Operate(device, device.HasRecovery ? "restore" : "block")).Enabled = !busy && CanChange(device);
             trayMenu.Items.Add(item);
         }
         trayMenu.Items.Add(T("Ustawienia Bluetooth Windows", "Windows Bluetooth settings"), null, (_, _) => Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }));
