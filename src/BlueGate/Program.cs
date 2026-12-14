@@ -64,6 +64,9 @@ internal sealed class ManagerWindow : Window
     private readonly StackPanel list = new();
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
     private readonly Forms.NotifyIcon tray;
+    private System.Drawing.Icon? trayIcon;
+    private bool lightTaskbar;
+    private bool trayDisposed;
     private readonly Forms.ContextMenuStrip trayMenu = new();
     private readonly DispatcherTimer timer;
     private List<AudioDevice> devices = new();
@@ -73,7 +76,7 @@ internal sealed class ManagerWindow : Window
 
     public ManagerWindow()
     {
-        Title = "BlueGate 0.2.2";
+        Title = "BlueGate 0.2.3";
         Width = 820;
         Height = 620;
         MinWidth = 530;
@@ -82,18 +85,61 @@ internal sealed class ManagerWindow : Window
         FontFamily = new FontFamily("Segoe UI");
         Content = root;
         root.Margin = new Thickness(20);
-        tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Text = "BlueGate", Visible = true, ContextMenuStrip = trayMenu };
+        tray = new Forms.NotifyIcon { Text = "BlueGate", ContextMenuStrip = trayMenu };
+        UpdateTrayGlyph();
+        tray.Visible = true;
         tray.DoubleClick += (_, _) => ShowWindow();
         trayMenu.Opening += (_, _) => UpdateTray();
         Closing += (_, e) => { if (!quitting) { e.Cancel = true; Hide(); } };
-        Closed += (_, _) => tray.Dispose();
+        Closed += (_, _) => DisposeTray();
         Build();
         timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        timer.Tick += async (_, _) => { if (!busy && !editing && !trayMenu.Visible) await Refresh(); };
+        timer.Tick += async (_, _) =>
+        {
+            UpdateTrayGlyph();
+            if (!busy && !editing && !trayMenu.Visible) await Refresh();
+        };
         timer.Start();
         Loaded += async (_, _) => await Refresh();
         // Also populate tray when starting minimized.
         Dispatcher.BeginInvoke(new Action(async () => await Refresh()));
+    }
+
+    private void UpdateTrayGlyph()
+    {
+        if (trayDisposed) return;
+        bool light = TrayGlyph.UsesLightTaskbar();
+        if (trayIcon is not null && lightTaskbar == light) return;
+        try
+        {
+            var next = TrayGlyph.Create(light, 32);
+            var old = trayIcon;
+            tray.Icon = next;
+            trayIcon = next;
+            lightTaskbar = light;
+            old?.Dispose();
+
+            // The window uses the same symbol, with contrast suited to its own theme.
+            using var windowGlyph = TrayGlyph.Create(!prefs.Dark, 32);
+            var bitmap = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                windowGlyph.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+            bitmap.Freeze();
+            Icon = bitmap;
+        }
+        catch
+        {
+            if (trayIcon is null) tray.Icon = System.Drawing.SystemIcons.Application;
+        }
+    }
+
+    private void DisposeTray()
+    {
+        if (trayDisposed) return;
+        trayDisposed = true;
+        tray.Visible = false;
+        tray.Dispose();
+        trayIcon?.Dispose();
+        trayIcon = null;
     }
 
     private void Build()
@@ -277,7 +323,7 @@ internal sealed class ManagerWindow : Window
         trayMenu.Items.Add(T("Zakończ (blokady pozostaną)", "Exit (blocks remain)"), null, (_, _) =>
         {
             if (busy) return;
-            quitting = true; timer.Stop(); tray.Visible = false; tray.Dispose(); Application.Current.Shutdown();
+            quitting = true; timer.Stop(); DisposeTray(); Application.Current.Shutdown();
         }).Enabled = !busy;
     }
 }
