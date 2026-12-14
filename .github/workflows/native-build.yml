@@ -1,0 +1,38 @@
+name: BlueGate native Windows build
+
+on:
+  push:
+    branches:
+      - main
+      - feature/native-app
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish self-contained Windows x64 app
+        shell: pwsh
+        run: |
+          dotnet publish src/BlueGate/BlueGate.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -p:PublishTrimmed=false -o dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path dist/BlueGate.exe)) { throw 'BlueGate.exe was not published' }
+          Copy-Item docs/native-test.md -Destination dist/START-HERE.md
+      - name: Upload native preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlueGate-0.2.0-win-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
