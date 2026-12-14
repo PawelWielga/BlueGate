@@ -66,6 +66,7 @@ internal sealed class ManagerWindow : Window
     private readonly Forms.NotifyIcon tray;
     private System.Drawing.Icon? trayIcon;
     private bool lightTaskbar;
+    private int trayIconSize;
     private bool trayDisposed;
     private readonly Forms.ContextMenuStrip trayMenu = new();
     private readonly DispatcherTimer timer;
@@ -109,18 +110,20 @@ internal sealed class ManagerWindow : Window
     {
         if (trayDisposed) return;
         bool light = TrayGlyph.UsesLightTaskbar();
-        if (trayIcon is not null && lightTaskbar == light) return;
+        int size = Math.Max(16, Forms.SystemInformation.SmallIconSize.Width);
+        if (trayIcon is not null && lightTaskbar == light && trayIconSize == size) return;
         try
         {
-            var next = TrayGlyph.Create(light, 32);
+            var next = TrayGlyph.Create(light, size);
             var old = trayIcon;
             tray.Icon = next;
             trayIcon = next;
             lightTaskbar = light;
+            trayIconSize = size;
             old?.Dispose();
 
-            // The window uses the same symbol, with contrast suited to its own theme.
-            using var windowGlyph = TrayGlyph.Create(!prefs.Dark, 32);
+            // Native WPF title bar is light; keep its glyph dark.
+            using var windowGlyph = TrayGlyph.Create(true, 32);
             var bitmap = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
                 windowGlyph.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
             bitmap.Freeze();
