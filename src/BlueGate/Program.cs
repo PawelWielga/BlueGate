@@ -60,7 +60,7 @@ internal static class Program
 internal sealed class ManagerWindow : Window
 {
     private readonly Preferences prefs = Preferences.Load();
-    private readonly StackPanel root = new();
+    private readonly DockPanel root = new() { LastChildFill = true };
     private readonly StackPanel list = new();
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
     private readonly Forms.NotifyIcon tray;
@@ -103,7 +103,10 @@ internal sealed class ManagerWindow : Window
         foreground = prefs.Dark ? Brushes.WhiteSmoke : new SolidColorBrush(Color.FromRgb(25, 30, 40));
         muted = prefs.Dark ? Brushes.LightGray : Brushes.DimGray;
         Foreground = foreground;
+        if (list.Parent is ScrollViewer oldScroll) oldScroll.Content = null;
+        if (status.Parent is Panel oldPanel) oldPanel.Children.Remove(status);
         root.Children.Clear();
+        void Top(UIElement element) { DockPanel.SetDock(element, Dock.Top); root.Children.Add(element); }
         var header = new DockPanel { LastChildFill = true };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         DockPanel.SetDock(controls, Dock.Right);
@@ -114,12 +117,13 @@ internal sealed class ManagerWindow : Window
         controls.Children.Add(Button(prefs.Polish ? "EN" : "PL", () => {
             prefs.Polish = !prefs.Polish; Save(); Build(); return Task.CompletedTask;
         }));
+        controls.Children.Add(Button(T("Autostart", "Startup"), () => { ConfigureStartup(); return Task.CompletedTask; }));
         header.Children.Add(controls);
         header.Children.Add(new TextBlock { Text = "BlueGate", FontSize = 29, FontWeight = FontWeights.SemiBold, Foreground = foreground });
-        root.Children.Add(header);
-        root.Children.Add(Label(T("Ręczne zarządzanie słuchawkami Bluetooth • Windows 11", "Manual Bluetooth audio control • Windows 11"), 14, muted));
-        root.Children.Add(Label(T("Blokada pozostaje aktywna po zamknięciu programu. Połączenie przywraca profile; rozłączenie blokuje je ponownie.", "Blocking persists after exit. Connect restores profiles; disconnect blocks them again."), 12, muted));
-        root.Children.Add(new Separator { Margin = new Thickness(0, 10, 0, 8) });
+        Top(header);
+        Top(Label(T("Ręczne zarządzanie słuchawkami Bluetooth • Windows 11", "Manual Bluetooth audio control • Windows 11"), 14, muted));
+        Top(Label(T("Blokada pozostaje aktywna po zamknięciu programu. Połączenie przywraca profile; rozłączenie blokuje je ponownie.", "Blocking persists after exit. Connect restores profiles; disconnect blocks them again."), 12, muted));
+        Top(new Separator { Margin = new Thickness(0, 10, 0, 8) });
         var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         // Dock the status above a flexible list in a grid.
         var body = new Grid();
@@ -127,13 +131,7 @@ internal sealed class ManagerWindow : Window
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(scroll, 0); body.Children.Add(scroll);
         Grid.SetRow(status, 1); body.Children.Add(status);
-        var layout = new DockPanel();
-        // StackPanel does not measure its child to remaining space; use a fixed binding to available height.
-        layout.Children.Add(body);
-        root.Children.Add(layout);
-        void Resize() => body.Height = Math.Max(120, ActualHeight - 195);
-        SizeChanged += (_, _) => Resize();
-        Resize();
+        root.Children.Add(body);
         status.Foreground = muted;
         Render();
     }
@@ -245,6 +243,17 @@ internal sealed class ManagerWindow : Window
             }
         }
         finally { editing = false; }
+    }
+
+    private void ConfigureStartup()
+    {
+        bool enabled = StartupTask.Exists();
+        var prompt = enabled
+            ? T("Wyłączyć uruchamianie BlueGate podczas logowania?", "Disable BlueGate at sign-in?")
+            : T("Włączyć autostart z uprawnieniami administratora? Wymaga umieszczenia BlueGate.exe w chronionym katalogu Program Files.", "Start BlueGate with administrator permissions at sign-in? BlueGate.exe must be in a protected Program Files directory.");
+        if (MessageBox.Show(prompt, "BlueGate", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        StartupTask.Set(!enabled);
+        status.Text = enabled ? T("Autostart wyłączony.", "Startup disabled.") : T("Autostart włączony.", "Startup enabled.");
     }
 
     private void Save() { try { prefs.Save(); } catch (Exception ex) { ShowError(ex); } }
