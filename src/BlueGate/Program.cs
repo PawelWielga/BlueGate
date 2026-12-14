@@ -93,7 +93,6 @@ internal sealed class ManagerWindow : Window
         {
             if (e.Button == Forms.MouseButtons.Left && !trayMenu.Visible)
             {
-                UpdateTray();
                 trayMenu.Show(Forms.Cursor.Position);
             }
         };
@@ -340,7 +339,12 @@ internal sealed class ManagerWindow : Window
     private void ShowWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
     private void UpdateTray()
     {
-        while (trayMenu.Items.Count > 0) trayMenu.Items[0].Dispose();
+        while (trayMenu.Items.Count > 0)
+        {
+            var old = trayMenu.Items[0];
+            trayMenu.Items.RemoveAt(0);
+            old.Dispose();
+        }
         trayMenu.Items.Add(T("Otwórz BlueGate", "Open BlueGate"), null, (_, _) => ShowWindow());
         trayMenu.Items.Add(T("Odśwież urządzenia", "Refresh devices"), null, async (_, _) => await Refresh());
         trayMenu.Items.Add(new Forms.ToolStripSeparator());
