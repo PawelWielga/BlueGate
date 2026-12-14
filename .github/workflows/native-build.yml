@@ -32,7 +32,7 @@ jobs:
       - name: Upload native preview
         uses: actions/upload-artifact@v4
         with:
-          name: BlueGate-0.2.2-win-x64
+          name: BlueGate-0.2.3-win-x64
           path: dist/
           if-no-files-found: error
           retention-days: 30
