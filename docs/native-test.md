@@ -1,0 +1,31 @@
+# BlueGate 0.2.0 native preview
+
+Windows 11 x64, self-contained .NET 10 WPF. Extract the complete artifact and start BlueGate.exe. Accept the administrator prompt (needed for PnP). No PowerShell or installed .NET runtime is required.
+
+- Connect restores profiles disabled by BlueGate and requests a connection from the audio driver. If no active endpoint is observed, connect from Windows Bluetooth settings.
+- Disconnect and block disables supported Classic Bluetooth MEDIA nodes and persists that state, including across restart.
+- Restore / allow re-enables only the previously enabled nodes recorded by BlueGate. Pairing is not intentionally changed.
+- Closing the window hides it in the tray. Exit leaves existing blocks intact.
+- Aliases, language and theme are stored in LocalAppData/BlueGate/settings.json.
+- The existing PowerShell recovery JSON records under LocalAppData/BlueGate/Recovery are compatible. Do not delete these records until profiles have been restored.
+- Autostart is opt-in. Move the EXE into an administrator-protected folder under Program Files before enabling the elevated logon task. Disable it before moving/removing the EXE.
+
+## Acceptance checklist
+
+1. Confirm both headsets appear separately and match their friendly names.
+2. Connect one headset. Confirm audio playback and microphone; the other headset should not be affected.
+3. Disconnect and block it. Turn the headset off and on and test with a phone; check Windows Bluetooth settings as well as audio.
+4. Use Restore / allow. Check that pairing is retained and both audio roles function again.
+5. Connect from the tray; verify the driver connection request and actual audio activation.
+6. Block both, restart Windows, verify they remain blocked; restore both.
+7. Test language/theme/alias persistence and exit/reopen.
+8. Test optional startup only after copying to a protected location.
+
+## Limitations
+
+This is an experimental native implementation, not a validated production build. Native PnP persistence and driver reconnect requests need real hardware testing; active audio endpoint status is not identical to the physical Bluetooth link. Classic Bluetooth audio only; BLE Audio is not supported. Connecting removes the block until explicitly blocked again; there is no background reblocking on spontaneous disconnect yet. No signed installer. The POC remains available as a diagnostic and recovery tool.
+
+API references:
+- https://learn.microsoft.com/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_disable_devnode
+- https://learn.microsoft.com/windows-hardware/drivers/audio/ksproperty-oneshot-reconnect
+- https://learn.microsoft.com/windows-hardware/drivers/audio/kspropsetid-btaudio
