@@ -77,7 +77,7 @@ internal sealed class ManagerWindow : Window
 
     public ManagerWindow()
     {
-        Title = "BlueGate 0.2.3";
+        Title = "BlueGate 0.3.0";
         Width = 820;
         Height = 620;
         MinWidth = 530;
@@ -89,7 +89,15 @@ internal sealed class ManagerWindow : Window
         tray = new Forms.NotifyIcon { Text = "BlueGate", ContextMenuStrip = trayMenu };
         UpdateTrayGlyph();
         tray.Visible = true;
-        tray.DoubleClick += (_, _) => ShowWindow();
+        tray.MouseClick += (_, e) =>
+        {
+            if (e.Button == Forms.MouseButtons.Left && !trayMenu.Visible)
+            {
+                UpdateTray();
+                trayMenu.Show(Forms.Cursor.Position);
+            }
+        };
+        tray.DoubleClick += (_, _) => { trayMenu.Close(); ShowWindow(); };
         trayMenu.Opening += (_, _) => UpdateTray();
         Closing += (_, e) => { if (!quitting) { e.Cancel = true; Hide(); } };
         Closed += (_, _) => DisposeTray();
@@ -213,6 +221,7 @@ internal sealed class ManagerWindow : Window
                 device.AudioActive ? (prefs.Dark ? Brushes.LightGreen : Brushes.DarkGreen) : muted));
             var buttons = new WrapPanel();
             buttons.Children.Add(Button(AudioAction(device), () => Operate(device, device.HasRecovery ? "restore" : "block"), CanChange(device)));
+            buttons.Children.Add(Button(T("Używaj tylko tego", "Use only this"), () => UseOnly(device), CanSelect(device)));
             buttons.Children.Add(Button(T("Zmień nazwę", "Rename"), () => { Rename(device); return Task.CompletedTask; }));
             panel.Children.Add(buttons);
             card.Child = panel;
@@ -240,6 +249,20 @@ internal sealed class ManagerWindow : Window
     private static bool CanChange(AudioDevice device) =>
         device.HasRecovery || (device.Profiles > device.Disabled && device.Profiles > 0);
 
+    private static bool CanSelect(AudioDevice device) =>
+        device.Profiles > 0 && (device.HasRecovery || device.Profiles > device.Disabled);
+
+    private async Task UseOnly(AudioDevice device)
+    {
+        if (busy || editing) return;
+        // Explicit confirmation: this also affects other supported Bluetooth microphones and speakers.
+        var prompt = T(
+            $"Włączyć audio dla {Name(device)} i zablokować wszystkie pozostałe obsługiwane urządzenia audio Bluetooth (w tym mikrofony i głośniki)?",
+            $"Enable audio for {Name(device)} and block all other supported Bluetooth audio devices (including microphones and speakers)?");
+        if (MessageBox.Show(prompt, "BlueGate", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        await Operate(device, "only");
+    }
+
     private async Task Refresh()
     {
         if (busy || editing) return;
@@ -251,7 +274,7 @@ internal sealed class ManagerWindow : Window
 
     private async Task Operate(AudioDevice device, string operation)
     {
-        if (busy) return;
+        if (busy || editing) return;
         busy = true;
         Render();
         status.Text = T("Wykonywanie operacji...", "Working...");
@@ -259,6 +282,11 @@ internal sealed class ManagerWindow : Window
         {
             string message = await Task.Run(() =>
             {
+                if (operation == "only")
+                {
+                    PnpBackend.UseOnly(device.Id);
+                    return T("Audio dozwolone tylko dla wybranego urządzenia Bluetooth. W razie potrzeby wybierz je w ustawieniach dźwięku.", "Audio allowed only for the selected Bluetooth device. Select it in Windows sound settings if needed.");
+                }
                 if (operation == "block")
                 {
                     PnpBackend.Block(device.Id);
@@ -312,16 +340,31 @@ internal sealed class ManagerWindow : Window
     private void ShowWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
     private void UpdateTray()
     {
-        trayMenu.Items.Clear();
+        while (trayMenu.Items.Count > 0) trayMenu.Items[0].Dispose();
         trayMenu.Items.Add(T("Otwórz BlueGate", "Open BlueGate"), null, (_, _) => ShowWindow());
         trayMenu.Items.Add(T("Odśwież urządzenia", "Refresh devices"), null, async (_, _) => await Refresh());
+        trayMenu.Items.Add(new Forms.ToolStripSeparator());
         foreach (var device in devices)
         {
-            var item = new Forms.ToolStripMenuItem(Name(device));
-            item.DropDownItems.Add(AudioState(device)).Enabled = false;
-            item.DropDownItems.Add(AudioAction(device), null, async (_, _) => await Operate(device, device.HasRecovery ? "restore" : "block")).Enabled = !busy && CanChange(device);
+            var label = Name(device) + "  •  " + AudioAction(device);
+            var item = new Forms.ToolStripMenuItem(label);
+            item.Checked = !device.HasRecovery && device.AudioActive;
+            item.ToolTipText = AudioState(device);
+            item.Enabled = !busy && !editing && CanChange(device);
+            item.Click += async (_, _) => await Operate(device, device.HasRecovery ? "restore" : "block");
             trayMenu.Items.Add(item);
         }
+        var exclusive = new Forms.ToolStripMenuItem(T("Używaj tylko...", "Use only..."));
+        foreach (var device in devices)
+        {
+            var option = new Forms.ToolStripMenuItem(Name(device));
+            option.Enabled = !busy && !editing && CanSelect(device);
+            option.Click += async (_, _) => await UseOnly(device);
+            exclusive.DropDownItems.Add(option);
+        }
+        exclusive.Enabled = exclusive.DropDownItems.Count > 0 && !busy && !editing;
+        trayMenu.Items.Add(exclusive);
+        trayMenu.Items.Add(new Forms.ToolStripSeparator());
         trayMenu.Items.Add(T("Ustawienia Bluetooth Windows", "Windows Bluetooth settings"), null, (_, _) => Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }));
         trayMenu.Items.Add(T("Zakończ (blokady pozostaną)", "Exit (blocks remain)"), null, (_, _) =>
         {
