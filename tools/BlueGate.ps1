@@ -2,7 +2,7 @@
 # Run Block / Restore from an elevated Windows PowerShell (5.1) prompt.
 [CmdletBinding()]
 param(
-    [ValidateSet('List','Block','Restore')][string]$Action = 'List',
+    [ValidateSet('List','Block','Restore','Menu')][string]$Action = 'List',
     [Guid]$ContainerId = [Guid]::Empty
 )
 $ErrorActionPreference = 'Stop'
@@ -52,6 +52,39 @@ function Restore-Profiles([string]$Path) {
     }
     if ($failed.Count -gt 0) { throw "Recovery file retained: $Path" }
     Remove-Item -LiteralPath $Path -ErrorAction Stop
+}
+
+if ($Action -eq 'Menu') {
+    while ($true) {
+        Write-Host "`nBlueGate 0.1 - experimental Bluetooth audio test"
+        $profiles = @(Get-AudioProfiles)
+        $groups = @($profiles | Group-Object ContainerId | Sort-Object Name)
+        $ids = @($groups | ForEach-Object Name)
+        if (Test-Path -LiteralPath $stateDir) {
+            $ids += @(Get-ChildItem -LiteralPath $stateDir -Filter '*.json' -File | ForEach-Object BaseName)
+        }
+        $ids = @($ids | Sort-Object -Unique)
+        for ($i = 0; $i -lt $ids.Count; $i++) {
+            $id = $ids[$i]
+            $names = @($profiles | Where-Object { $_.ContainerId.ToString() -eq $id } | ForEach-Object Name | Sort-Object -Unique)
+            $status = if (Test-Path -LiteralPath (Join-Path $stateDir "$id.json")) { 'Recovery available' } else { 'Not blocked by BlueGate' }
+            if ($names.Count -eq 0) { $names = @('Device not currently detected') }
+            Write-Host "$($i + 1). $($names -join ', ') [$status] ($id)"
+        }
+        Write-Host 'R = Refresh; Q = Quit (does not restore disabled profiles)'
+        $answer = Read-Host 'Select device number'
+        if ($answer -eq 'Q') { return }
+        if ($answer -eq 'R') { continue }
+        $number = 0
+        if (-not [int]::TryParse($answer, [ref]$number) -or $number -lt 1 -or $number -gt $ids.Count) { continue }
+        $selected = [Guid]$ids[$number - 1]
+        $verb = if (Test-Path -LiteralPath (Join-Path $stateDir "$selected.json")) { 'Restore' } else { 'Block' }
+        if ((Read-Host "$verb selected audio profiles? [y/N]") -ne 'y') { continue }
+        try {
+            & $PSCommandPath -Action $verb -ContainerId $selected
+        } catch { Write-Warning $_.Exception.Message }
+        Read-Host 'Press Enter to continue' | Out-Null
+    }
 }
 
 if ($Action -eq 'List') {
