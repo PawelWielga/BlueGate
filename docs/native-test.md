@@ -1,6 +1,6 @@
-# BlueGate 0.2.0 native preview
+# BlueGate 0.2.1 native preview
 
-Windows 11 x64, self-contained .NET 10 WPF. Extract the complete artifact and start BlueGate.exe. Accept the administrator prompt (needed for PnP). No PowerShell or installed .NET runtime is required.
+Windows 11 x64, self-contained .NET 10 WPF. Extract the complete artifact and start BlueGate.exe. Accept the administrator prompt (needed for PnP). No installed .NET runtime is required. Native SetupAPI is used first; built-in Windows PowerShell is a fallback when native profile changes fail or are not confirmed.
 
 - Connect restores profiles disabled by BlueGate and requests a connection from the audio driver. If no active endpoint is observed, connect from Windows Bluetooth settings.
 - Disconnect and block disables supported Classic Bluetooth MEDIA nodes and persists that state, including across restart.
