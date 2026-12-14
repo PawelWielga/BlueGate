@@ -1,0 +1,54 @@
+name: Windows test package
+
+on:
+  push:
+    branches:
+      - main
+      - feature/bluetooth-poc
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate PowerShell syntax
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'tools/BlueGate.ps1').Path,
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_.Message }
+            throw 'PowerShell syntax validation failed'
+          }
+      - name: Prepare portable package
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item tools/BlueGate.ps1, tools/BlueGate.cmd, docs/hardware-test.md -Destination dist
+          @(
+            'BlueGate 0.1 - experimental Windows 11 hardware test'
+            'Extract all files before launching BlueGate.cmd.'
+            'Accept the administrator prompt, then select a device.'
+            'Select the same device again to restore its profiles.'
+            'Closing the menu does not restore disabled profiles.'
+            'Read hardware-test.md before testing.'
+            'This is not yet a production Bluetooth connection manager.'
+          ) | Set-Content dist/START-HERE.txt -Encoding UTF8
+      - name: Upload Windows test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlueGate-0.1-windows-test
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
