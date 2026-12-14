@@ -73,7 +73,7 @@ internal sealed class ManagerWindow : Window
 
     public ManagerWindow()
     {
-        Title = "BlueGate 0.2.0";
+        Title = "BlueGate 0.2.1";
         Width = 820;
         Height = 620;
         MinWidth = 530;
@@ -257,7 +257,7 @@ internal sealed class ManagerWindow : Window
     }
 
     private void Save() { try { prefs.Save(); } catch (Exception ex) { ShowError(ex); } }
-    private void ShowError(Exception ex) { status.Text = ex.GetBaseException().Message; MessageBox.Show(ex.Message, "BlueGate", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    private void ShowError(Exception ex) { status.Text = ex.Message; MessageBox.Show(ex.ToString(), "BlueGate", MessageBoxButton.OK, MessageBoxImage.Warning); }
     private void ShowWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
     private void UpdateTray()
     {
