@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Threading.Tasks;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -140,15 +142,97 @@ internal static class PnpBackend
         if (enable && node.ProblemCode == 0 || !enable && node.ProblemCode == DisabledCode) return;
         if (enable && node.ProblemCode != DisabledCode || !enable && node.ProblemCode != 0)
             throw new InvalidOperationException($"Unexpected problem code {node.ProblemCode}: {node.Name}");
-        var result = enable ? CM_Enable_DevNode(node.DevInst, 0) : CM_Disable_DevNode(node.DevInst, 2);
-        if (result != 0) throw new InvalidOperationException($"PnP operation failed (CONFIGRET 0x{result:X}): {node.Name}");
+        var expected = enable ? 0u : DisabledCode;
+        Exception? nativeError = null;
+        try
+        {
+            ChangeWithSetupApi(node, enable);
+            if (WaitForState(container, id, expected)) return;
+            nativeError = new InvalidOperationException("SetupAPI state not confirmed.");
+        }
+        catch (Exception ex) { nativeError = ex; }
+
+        // Revalidate immediately before using the same PnP cmdlet as the successful POC.
+        var current = Enumerate().FirstOrDefault(p => p.ContainerId == container && string.Equals(p.InstanceId, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException("Profile disappeared during state change.", nativeError);
+        if (current.ProblemCode == expected) return;
+        try
+        {
+            ChangeWithPowerShell(current, enable);
+            if (WaitForState(container, id, expected)) return;
+            throw new InvalidOperationException("PnP state not confirmed after fallback.");
+        }
+        catch (Exception fallbackError)
+        {
+            throw new InvalidOperationException($"{node.Name}: SetupAPI: {nativeError?.Message}; PowerShell: {fallbackError.Message}", fallbackError);
+        }
+    }
+
+    private static bool WaitForState(Guid container, string id, uint expected)
+    {
         for (int attempt = 0; attempt < 20; attempt++)
         {
             var current = Enumerate().FirstOrDefault(p => p.ContainerId == container && string.Equals(p.InstanceId, id, StringComparison.OrdinalIgnoreCase));
-            if (current?.ProblemCode == (enable ? 0u : DisabledCode)) return;
+            if (current?.ProblemCode == expected) return true;
             Thread.Sleep(150);
         }
-        throw new InvalidOperationException("PnP state not confirmed: " + node.Name);
+        return false;
+    }
+
+    private static void ChangeWithSetupApi(Profile profile, bool enable)
+    {
+        const uint propertyChange = 0x12; // DIF_PROPERTYCHANGE
+        var media = MediaClass;
+        var list = SetupDiGetClassDevsW(ref media, null, IntPtr.Zero, 0);
+        if (list == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            var data = new DeviceData { Size = (uint)Marshal.SizeOf<DeviceData>() };
+            if (!SetupDiOpenDeviceInfoW(list, profile.InstanceId, IntPtr.Zero, 0, ref data))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            var bytes = GetProperty(list, ref data, ContainerKey, out uint type);
+            if (data.ClassGuid != MediaClass || !IsSupported(profile.InstanceId) || type != 13 ||
+                bytes?.Length != 16 || new Guid(bytes) != profile.ContainerId)
+                throw new InvalidOperationException("Device no longer matches selected Bluetooth audio profile.");
+            var parameters = new PropertyChangeParams
+            {
+                HeaderSize = 8, InstallFunction = propertyChange,
+                StateChange = enable ? 1u : 2u, Scope = 1, HwProfile = 0
+            };
+            if (!SetupDiSetClassInstallParamsW(list, ref data, ref parameters, (uint)Marshal.SizeOf<PropertyChangeParams>()))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (!SetupDiCallClassInstaller(propertyChange, list, ref data))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+        finally { SetupDiDestroyDeviceInfoList(list); }
+    }
+
+    private static void ChangeWithPowerShell(Profile profile, bool enable)
+    {
+        // Use the built-in Windows PowerShell, not a PATH-resolved executable.
+        var exe = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var cmdlet = enable ? "Enable-PnpDevice" : "Disable-PnpDevice";
+        var id = profile.InstanceId.Replace("'", "''");
+        var command = "$ErrorActionPreference='Stop'; try { Import-Module PnpDevice -ErrorAction Stop; " +
+            $"{cmdlet} -InstanceId '{id}' -Confirm:$false -ErrorAction Stop | Out-Null; exit 0" +
+            " } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+        var start = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        start.ArgumentList.Add("-NoLogo");
+        start.ArgumentList.Add("-NoProfile");
+        start.ArgumentList.Add("-NonInteractive");
+        start.ArgumentList.Add("-EncodedCommand");
+        start.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start Windows PowerShell.");
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"Exit {process.ExitCode}: {error.GetAwaiter().GetResult()} {output.GetAwaiter().GetResult()}");
+
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -184,8 +268,19 @@ internal static class PnpBackend
     private static extern bool SetupDiDestroyDeviceInfoList(IntPtr list);
     [DllImport("cfgmgr32.dll")]
     private static extern uint CM_Get_DevNode_Status(out uint status, out uint problem, uint devInst, uint flags);
-    [DllImport("cfgmgr32.dll")]
-    private static extern uint CM_Disable_DevNode(uint devInst, uint flags);
-    [DllImport("cfgmgr32.dll")]
-    private static extern uint CM_Enable_DevNode(uint devInst, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyChangeParams
+    {
+        public uint HeaderSize, InstallFunction, StateChange, Scope, HwProfile;
+    }
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiOpenDeviceInfoW(IntPtr list, string id, IntPtr parent, uint flags, ref DeviceData data);
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiSetClassInstallParamsW(IntPtr list, ref DeviceData data, ref PropertyChangeParams parameters, uint size);
+    [DllImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiCallClassInstaller(uint function, IntPtr list, ref DeviceData data);
 }
