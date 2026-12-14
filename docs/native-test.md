@@ -1,4 +1,4 @@
-# BlueGate 0.2.3 native preview
+# BlueGate 0.3.0 native preview
 
 Windows 11 x64, self-contained .NET 10 WPF. Extract the complete artifact and start BlueGate.exe. Accept the administrator prompt (needed for PnP). No installed .NET runtime is required. Native SetupAPI is used first; built-in Windows PowerShell is a fallback when native profile changes fail or are not confirmed.
 
@@ -6,6 +6,8 @@ Windows 11 x64, self-contained .NET 10 WPF. Extract the complete artifact and st
 - Block audio disables supported Classic Bluetooth MEDIA nodes. The physical Bluetooth link may remain connected; audio endpoints are what BlueGate controls.
 - Enable audio re-enables only the previously enabled nodes recorded by BlueGate. Pairing is not intentionally changed.
 - The tray uses an original monochrome headphones/Bluetooth glyph and follows the Windows taskbar theme.
+- Left-click the tray icon for direct audio toggles. Double-click or select Open BlueGate to open the main window.
+- Use only this enables the selected device and blocks other currently detected supported Bluetooth audio devices, including microphones and speakers, after confirmation. This is a one-shot action, not an enforced background policy or a default playback device selector. On failure it attempts to roll back new blocks; check retained recovery records.
 - Closing the window hides it in the tray. Exit leaves existing blocks intact.
 - Aliases, language and theme are stored in LocalAppData/BlueGate/settings.json.
 - The existing PowerShell recovery JSON records under LocalAppData/BlueGate/Recovery are compatible. Do not delete these records until profiles have been restored.
@@ -21,6 +23,8 @@ Windows 11 x64, self-contained .NET 10 WPF. Extract the complete artifact and st
 6. Block both, restart Windows, verify they remain blocked; restore both.
 7. Test language/theme/alias persistence and exit/reopen.
 8. Test optional startup only after copying to a protected location.
+9. Test Use only this with both headsets, then switch back; confirm other Bluetooth audio endpoints disappear while wired audio remains unchanged.
+10. Test left-click menu and direct toggles while the main window is hidden.
 
 ## Limitations
 
