@@ -1,10 +1,11 @@
-# BlueGate 0.2.2 native preview
+# BlueGate 0.2.3 native preview
 
 Windows 11 x64, self-contained .NET 10 WPF. Extract the complete artifact and start BlueGate.exe. Accept the administrator prompt (needed for PnP). No installed .NET runtime is required. Native SetupAPI is used first; built-in Windows PowerShell is a fallback when native profile changes fail or are not confirmed.
 
 - Enable audio restores profiles disabled by BlueGate. If the headset is not connected, use Windows Bluetooth settings.
 - Block audio disables supported Classic Bluetooth MEDIA nodes. The physical Bluetooth link may remain connected; audio endpoints are what BlueGate controls.
 - Enable audio re-enables only the previously enabled nodes recorded by BlueGate. Pairing is not intentionally changed.
+- The tray uses an original monochrome headphones/Bluetooth glyph and follows the Windows taskbar theme.
 - Closing the window hides it in the tray. Exit leaves existing blocks intact.
 - Aliases, language and theme are stored in LocalAppData/BlueGate/settings.json.
 - The existing PowerShell recovery JSON records under LocalAppData/BlueGate/Recovery are compatible. Do not delete these records until profiles have been restored.
