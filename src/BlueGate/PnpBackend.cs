@@ -94,6 +94,51 @@ internal static class PnpBackend
         }).OrderBy(d => d.Name).ToList();
     }
 
+    // Explicit one-shot switching, not a background policy. Restrict changes to supported MEDIA containers.
+    internal static void UseOnly(Guid selected)
+    {
+        var before = Enumerate().GroupBy(p => p.ContainerId).ToArray();
+        var target = before.SingleOrDefault(g => g.Key == selected)
+            ?? throw new InvalidOperationException("Selected device is no longer detected.");
+        if (!HasRecovery(selected) && !target.Any(p => p.ProblemCode == 0))
+            throw new InvalidOperationException("Selected device has no enabled profiles or BlueGate recovery record.");
+
+        var others = before.Where(g => g.Key != selected).ToArray();
+        // Existing recovery records must be complete before switching; never overwrite them.
+        foreach (var group in others)
+        {
+            if (HasRecovery(group.Key) && group.Any(p => p.ProblemCode == 0))
+                throw new InvalidOperationException("An existing block is incomplete. Restore it and retry: " + group.First().Name);
+        }
+        var newlyBlocked = new List<Guid>();
+        try
+        {
+            foreach (var group in others)
+            {
+                if (!group.Any(p => p.ProblemCode == 0)) continue;
+                Block(group.Key);
+                newlyBlocked.Add(group.Key);
+            }
+            // Restore the selected device only after other available profiles have been blocked.
+            if (HasRecovery(selected)) Restore(selected);
+            var after = Enumerate();
+            if (!after.Any(p => p.ContainerId == selected && p.ProblemCode == 0))
+                throw new InvalidOperationException("No enabled profile found for the selected device.");
+            if (after.Any(p => p.ContainerId != selected && p.ProblemCode == 0))
+                throw new InvalidOperationException("Another Bluetooth audio profile is still enabled. Refresh and retry.");
+        }
+        catch (Exception ex)
+        {
+            var errors = new List<Exception> { ex };
+            foreach (var id in newlyBlocked.AsEnumerable().Reverse())
+            {
+                try { Restore(id); }
+                catch (Exception rollback) { errors.Add(rollback); }
+            }
+            throw new AggregateException("Switch incomplete. Newly created blocks were rolled back where possible; check device states and retained recovery records.", errors);
+        }
+    }
+
     internal static void Block(Guid id)
     {
         if (HasRecovery(id)) throw new InvalidOperationException("Recovery already exists. Restore first.");
